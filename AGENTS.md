@@ -42,3 +42,7 @@ record the choice and rationale in `HANDOFF.md` (Decisions section).
 ## Important Files
 
 - `HANDOFF.md` — current state and next steps
+- `docs/PRD.md` — product requirements: modes, CLI surface, config
+  schema, provider/model resolution order, safety contract. **Source of
+  truth for product decisions.** Update it (not HANDOFF) when product
+  scope changes.

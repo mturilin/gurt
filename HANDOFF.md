@@ -15,10 +15,13 @@ external dependencies so far — stdlib only. GitHub remote points to
 
 ## Important Context
 
+- **Product spec lives in `docs/PRD.md`** (drafted 2026-05-16) — modes,
+  CLI surface, config schema, provider/model resolution, safety contract.
+  Read it before changing product behavior.
 - Two-mode design is the load-bearing product idea — interactive vs.
-  command. See `AGENTS.md` for the full description.
-- Command mode must always confirm before executing. This is non-negotiable
-  unless explicitly redesigned.
+  command. See `AGENTS.md` and the PRD.
+- Command mode must always confirm before executing. This is
+  non-negotiable unless explicitly redesigned.
 
 ## Files / Systems Involved
 
