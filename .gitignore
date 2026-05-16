@@ -1,0 +1,12 @@
+# Compiled binary
+/gurt
+
+# Test artifacts
+*.test
+*.out
+coverage.html
+
+# Editor / IDE
+.idea/
+.vscode/
+*.swp
