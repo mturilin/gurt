@@ -8,10 +8,16 @@ language → shell command, with confirmation before execution).
 
 ## Current State
 
-Initial scaffold in place: `main.go` is a thin passthrough to `man`,
-proving the build/args/subprocess plumbing. Go 1.26.2 via mise. Zero
-external dependencies so far — stdlib only. GitHub remote points to
-`mturilin/gurt`.
+**M1 complete (2026-05-16)** — foundations done. Subcommand dispatcher
+in `main.go` routes to `cmd_*.go` handlers. `internal/config/` package
+holds TOML schema, XDG locator, and provider/model resolution with the
+PRD precedence rules and unit tests. `gurt version`, `gurt config path`,
+`gurt help` all work. `gurt ls` still works as a man passthrough
+(temporary until M4). `gurt ask` and `gurt do` print "not yet
+implemented" notices.
+
+Single external dep: `github.com/BurntSushi/toml v1.6.0`. Go 1.26.2 via
+mise. GitHub remote: `mturilin/gurt` (unpushed since `f9ce101`).
 
 ## Important Context
 
@@ -70,15 +76,17 @@ Result: folder renamed. Git repo carried over (no commits to update).
 
 ## Next Steps
 
-1. Add a `chat` subcommand: pipe the man page text into a Claude API call
-   and stream the answer back. Decide on the LLM backend (likely Anthropic
-   SDK for Go to start).
-2. Add interactive mode: read man page, then drop into a REPL where the
-   user can ask follow-up questions with the page in context.
-3. Add command mode: natural-language input → proposed shell command →
-   show + confirm → exec. Confirm-before-exec is the hard contract.
-4. Reach for `cobra` only when there are 2+ subcommands competing.
-5. Reach for `bubbletea` only when interactive mode is actually being built.
+1. **M2 — `ask` subcommand**: add `anthropic-sdk-go`, create
+   `internal/llm/` package with a `Provider` interface and Anthropic
+   implementation, wire `cmd_ask.go` to fetch `man <cmd>` text, call the
+   LLM with a "exact command + explanation" system prompt, print result.
+2. **M3 — `do` subcommand**: NL → proposed command → confirm prompt →
+   exec. Enforce `--dry-run`.
+3. **M4 — Interactive split-pane TUI**: add `bubbletea`/`lipgloss`/
+   `bubbles`, build `internal/tui/` with viewport (man) + textarea
+   (chat), wire as `cmd_interactive.go` and remove `cmd_man.go`.
+4. Push to `origin/main` (still unpushed — last commit `f9ce101` plus M1).
+5. Reach for `cobra` only if subcommand help/nesting starts hurting.
 
 ## Resume Prompt
 
