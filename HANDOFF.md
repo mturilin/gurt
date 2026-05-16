@@ -8,16 +8,41 @@ language → shell command, with confirmation before execution).
 
 ## Current State
 
-**M1 complete (2026-05-16)** — foundations done. Subcommand dispatcher
-in `main.go` routes to `cmd_*.go` handlers. `internal/config/` package
-holds TOML schema, XDG locator, and provider/model resolution with the
-PRD precedence rules and unit tests. `gurt version`, `gurt config path`,
-`gurt help` all work. `gurt ls` still works as a man passthrough
-(temporary until M4). `gurt ask` and `gurt do` print "not yet
-implemented" notices.
+**M2.5 complete (2026-05-16)** — `ask` / `man` split + tool use +
+terminal renderer. Both subcommands give the LLM a `load_man_page`
+tool so it can ground its answer in real man content. Output format
+unified: primary command, explanation, optional Variants block;
+knowledge fallback paragraph for non-command questions in `ask`.
+`gurt man <cmd>` without a question falls back to the temporary
+passthrough (M4 will replace this with the TUI). Tool-use loop is
+capped at 5 rounds.
 
-Single external dep: `github.com/BurntSushi/toml v1.6.0`. Go 1.26.2 via
-mise. GitHub remote: `mturilin/gurt` (unpushed since `f9ce101`).
+`render.go` adds a terminal-aware output layer: primary commands in
+bold cyan, "Variants:" header bold, each variant line gets a `▸`
+bullet with column-aligned `# comment` in dim grey. Honors `NO_COLOR`
+(user override wins) and `GURT_FORCE_COLOR` (dev/testing override).
+Plain text in pipes. Both system prompts updated to forbid markdown so
+the renderer has a clean surface.
+
+Files added/changed: `internal/llm/{llm,anthropic}.go` (Tool/ToolUse/
+ToolResult types + SDK translation), `tools.go` (tool defs + runner),
+`helpers.go` (shared config load / resolve / provider / tool loop /
+fatal helper), `cmd_passthrough.go` (renamed from old `cmd_man.go`,
+function `cmdInteractiveFallback`), `cmd_man.go` (new — `gurt man`
+subcommand), `cmd_ask.go` (refactored — general questions),
+`render.go` (terminal renderer).
+
+**M2 (2026-05-16)** — first LLM path (now superseded by M2.5).
+
+**M1 (2026-05-16)** — subcommand dispatcher, TOML config schema, XDG
+locator, full provider/model resolution with unit tests. `gurt version`,
+`gurt config path`, `gurt help` working. `gurt do` still a "not yet
+implemented" stub.
+
+Deps: `github.com/BurntSushi/toml v1.6.0`,
+`github.com/anthropics/anthropic-sdk-go` (latest). Go 1.26.2 via mise.
+GitHub remote `mturilin/gurt`, pushed through `2271fef` (M2 + M2.5 are
+uncommitted).
 
 ## Important Context
 
@@ -76,17 +101,16 @@ Result: folder renamed. Git repo carried over (no commits to update).
 
 ## Next Steps
 
-1. **M2 — `ask` subcommand**: add `anthropic-sdk-go`, create
-   `internal/llm/` package with a `Provider` interface and Anthropic
-   implementation, wire `cmd_ask.go` to fetch `man <cmd>` text, call the
-   LLM with a "exact command + explanation" system prompt, print result.
-2. **M3 — `do` subcommand**: NL → proposed command → confirm prompt →
-   exec. Enforce `--dry-run`.
-3. **M4 — Interactive split-pane TUI**: add `bubbletea`/`lipgloss`/
+1. **M3 — `do` subcommand**: NL → proposed command → confirm `[y/N]` →
+   exec. Reuse the flag parsing pattern from `cmd_ask.go`. Different
+   system prompt (no manpage context; emit only the bare command, no
+   explanation). Enforce `--dry-run`.
+2. **M4 — Interactive split-pane TUI**: add `bubbletea`/`lipgloss`/
    `bubbles`, build `internal/tui/` with viewport (man) + textarea
-   (chat), wire as `cmd_interactive.go` and remove `cmd_man.go`.
-4. Push to `origin/main` (still unpushed — last commit `f9ce101` plus M1).
-5. Reach for `cobra` only if subcommand help/nesting starts hurting.
+   (chat). Add streaming to `llm.Provider`. Wire `cmd_interactive.go`
+   and remove `cmd_man.go`.
+3. Push remaining commits to `origin/main` whenever ready.
+4. Reach for `cobra` only if subcommand help/nesting starts hurting.
 
 ## Resume Prompt
 

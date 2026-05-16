@@ -76,7 +76,9 @@ waits for explicit user confirmation, then executes it.
 |---|---|---|
 | `gurt <command>` | Interactive mode | ✅ |
 | `gurt do <request...>` | Command mode | ✅ |
-| `gurt ask <command> <question...>` | Informational: prints exact command + explanation, no exec offered | ✅ |
+| `gurt ask <question...>` | General Q&A: no man anchor; LLM picks the tool. Output: command + explanation + variants (or knowledge-style paragraph for non-command questions). | ✅ |
+| `gurt man <cmd> <question...>` | Man-anchored Q&A: question about a specific command with that command's man page in LLM context. Same output format as `ask`. | ✅ |
+| `gurt man <cmd>` (no question) | Synonym for `gurt <cmd>` — opens interactive view (passthrough today, TUI in M4). | ✅ |
 | `gurt config path` | Print config file path | ✅ |
 | `gurt config get \| set \| list` | Manage config values | later |
 | `gurt setup` | Interactive provider setup wizard | later |
@@ -94,6 +96,48 @@ waits for explicit user confirmation, then executes it.
 | `-v, --verbose` | `GURT_VERBOSE=1` | Debug logging |
 | `--no-stream` | `GURT_NO_STREAM=1` | Disable SSE streaming (for piping/debug) |
 | `--dry-run` | — | Command mode: show but never exec |
+
+### Tool use
+
+Both `ask` and `man` expose a `load_man_page` tool to the LLM:
+
+```json
+{
+  "name": "load_man_page",
+  "description": "Load the man page for a unix command. Use this when you need to verify flags or syntax for a specific command before answering.",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "command": { "type": "string" },
+      "section": { "type": "integer" }
+    },
+    "required": ["command"]
+  }
+}
+```
+
+- `ask` uses it heavily — the LLM doesn't have a man page in system context, so it pulls them as needed.
+- `man` already has the primary command's page in context but uses the tool to look up related commands (e.g. asking about `find` may pull `xargs`).
+- The tool-use loop is capped at 5 rounds to bound cost.
+- The returned page is truncated to ~8000 chars to fit context for very long pages (bash, ffmpeg).
+
+### Output format for `ask` and `man`
+
+For questions with a clear command answer:
+
+```
+<primary command>
+
+<2-5 sentence explanation>
+
+Variants:
+  <variant>  # <when to use>
+  <variant>  # <when to use>
+```
+
+For pure-knowledge questions (`ask` only — e.g. "what is SIGKILL"),
+the LLM falls back to a 3-5 sentence explanation with no
+primary-command line and no Variants block.
 
 ### Deferred: bare natural language
 

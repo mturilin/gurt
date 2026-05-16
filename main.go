@@ -17,7 +17,8 @@ import (
 )
 
 const usage = `usage: gurt <command>           interactive mode (M4: split-pane TUI; currently: man passthrough)
-       gurt ask <cmd> <q...>    informational Q&A — prints command + explanation (M2)
+       gurt ask <question...>   general question — command + explanation + variants, knowledge fallback for non-command questions
+       gurt man <cmd> [<q...>]  man-anchored Q&A (with question) or interactive view (without)
        gurt do <request...>     command suggestion + confirm exec (M3)
        gurt config path         print config file path
        gurt version             print version
@@ -39,14 +40,15 @@ func main() {
 	case "help", "--help", "-h":
 		fmt.Println(usage)
 	case "ask":
-		fmt.Fprintln(os.Stderr, "gurt: `ask` not yet implemented (coming in M2)")
-		os.Exit(1)
+		cmdAsk(rest)
+	case "man":
+		cmdMan(rest)
 	case "do":
 		fmt.Fprintln(os.Stderr, "gurt: `do` not yet implemented (coming in M3)")
 		os.Exit(1)
 	default:
 		// Interactive mode for `gurt <command>`. Until M4 lands the
 		// split-pane TUI, this is a thin passthrough to `man`.
-		cmdMan(sub, rest)
+		cmdInteractiveFallback(sub, rest)
 	}
 }
