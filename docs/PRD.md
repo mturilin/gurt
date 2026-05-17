@@ -123,21 +123,49 @@ Both `ask` and `man` expose a `load_man_page` tool to the LLM:
 
 ### Output format for `ask` and `man`
 
+The LLM produces **markdown**. The terminal renderer (glamour) styles
+it for the terminal with theme detection (light/dark), syntax
+highlighting for code blocks, and width-aware wrapping.
+
 For questions with a clear command answer:
 
-```
+````
+```bash
 <primary command>
-
-<2-5 sentence explanation>
-
-Variants:
-  <variant>  # <when to use>
-  <variant>  # <when to use>
 ```
+
+<2-5 sentence explanation, with `inline code` for flags/paths>
+
+## Variants
+
+- `<variant command>` — <when to use>
+- `<variant command>` — <when to use>
+````
 
 For pure-knowledge questions (`ask` only — e.g. "what is SIGKILL"),
-the LLM falls back to a 3-5 sentence explanation with no
-primary-command line and no Variants block.
+the LLM responds with clean markdown — short paragraphs, optional
+`##` headings, `inline code` for technical terms. No primary-command
+code block, no Variants section.
+
+When stdout is piped or `NO_COLOR` is set, raw markdown is emitted
+verbatim (clean for further processing).
+
+### Pager
+
+Bat-style auto-pager: gurt pipes rendered output through `less -R -F -X`
+by default. The `-F` flag quits less immediately if content fits one
+screen, so short answers print inline without pager UI; long answers
+get the pager. The `-X` keeps content visible after less exits.
+
+Pager command resolution (highest wins):
+
+1. `GURT_PAGER` env
+2. `[default].pager` in config
+3. `PAGER` env
+4. Built-in default `less -R -F -X`
+
+Skip the pager entirely via `--no-pager` flag or `GURT_NO_PAGER=1`.
+The pager is also skipped when stdout isn't a TTY.
 
 ### Deferred: bare natural language
 
@@ -165,7 +193,7 @@ no transitive deps).
 [default]
 provider = "anthropic"
 max_chat_turns = 20
-pager = "less -R"
+pager = "less -R -F -X"
 
 [interactive]
 model = "claude-sonnet-4-6"          # smart for chat
@@ -235,6 +263,10 @@ provider. `gurt --help` should print the example config block.
 - **Config lib**: `github.com/BurntSushi/toml`
 - **LLM client (v1)**: `github.com/anthropics/anthropic-sdk-go` (official)
 - **Streaming**: SSE via SDK. `--no-stream` flag falls back to full-response.
+- **Markdown renderer**: `github.com/charmbracelet/glamour` for ask/man
+  output. Uses the bundled `tokyo_night` style for vibrant syntax
+  highlighting on code blocks (`chroma`). Wraps to terminal width
+  (capped at 120). In pipes or with `NO_COLOR`, emits raw markdown.
 - **TUI**: Charm stack — `github.com/charmbracelet/bubbletea`,
   `lipgloss`, `bubbles`. Compose `viewport` (scrollable man text) and
   `textarea` (chat input) inside a custom split-pane model. In-scope

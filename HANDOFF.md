@@ -8,7 +8,18 @@ language → shell command, with confirmation before execution).
 
 ## Current State
 
-**M2.5 complete (2026-05-16)** — `ask` / `man` split + tool use +
+**M2.6 complete (2026-05-16)** — markdown output + glamour renderer +
+bat-style pager. LLM speaks markdown; `render.go` is now a thin
+wrapper around `glamour.NewTermRenderer(WithAutoStyle(),
+WithWordWrap(width))`. `pager.go` adds bat-style paging via
+`less -R -F -X` (quiet for short output, paged for long), with
+pager-resolution chain GURT_PAGER → config → PAGER → default.
+Honors `--no-pager` flag and `GURT_NO_PAGER` env. `GURT_FORCE_PAGER`
+for testing through pipes. Both `ask` and `man` prompts rewritten to
+encourage markdown (code blocks for commands, `##` headings, real
+bullet lists).
+
+**M2.5 (2026-05-16)** — `ask` / `man` split + tool use + custom
 terminal renderer. Both subcommands give the LLM a `load_man_page`
 tool so it can ground its answer in real man content. Output format
 unified: primary command, explanation, optional Variants block;
@@ -40,9 +51,11 @@ locator, full provider/model resolution with unit tests. `gurt version`,
 implemented" stub.
 
 Deps: `github.com/BurntSushi/toml v1.6.0`,
-`github.com/anthropics/anthropic-sdk-go` (latest). Go 1.26.2 via mise.
-GitHub remote `mturilin/gurt`, pushed through `2271fef` (M2 + M2.5 are
-uncommitted).
+`github.com/anthropics/anthropic-sdk-go` (latest),
+`github.com/charmbracelet/glamour` (latest — pulls in chroma, lipgloss,
+termenv, reflow). Go 1.26.2 via mise. GitHub remote `mturilin/gurt`,
+pushed through `2271fef` (M2 + M2.5 committed locally as `5f74779`
+but not pushed yet; M2.6 uncommitted).
 
 ## Important Context
 

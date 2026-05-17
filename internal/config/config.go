@@ -84,7 +84,7 @@ func Defaults() *Config {
 	return &Config{
 		Default: Default{
 			MaxChatTurns: 20,
-			Pager:        "less -R",
+			Pager:        "less -R -F -X",
 		},
 		Interactive: Mode{
 			PaneRatio: "70:30",
