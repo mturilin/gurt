@@ -1,0 +1,32 @@
+# What: Builds and publishes a gurt release when a v* tag is pushed.
+# Why: mise installs gurt from GitHub release assets (.goreleaser.yaml).
+# Design notes: fetch-depth 0 so GoReleaser sees the tags for the version
+#      and changelog. The Go version comes from go.mod.
+# Gotchas: Needs `contents: write` to create the release; the default
+#      GITHUB_TOKEN is enough, no extra secret.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  goreleaser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

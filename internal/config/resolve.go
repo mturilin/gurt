@@ -24,19 +24,6 @@ var ProviderOrder = []string{
 	"openrouter", "ollama", "deepseek", "mistral",
 }
 
-// defaultModels is the final fallback when neither the per-mode, per-provider,
-// flag, nor env model is set. Keep aligned with Defaults() in config.go.
-var defaultModels = map[string]string{
-	"anthropic":  "claude-sonnet-4-6",
-	"openai":     "gpt-4o",
-	"gemini":     "gemini-2.0-flash",
-	"groq":       "llama-3.3-70b-versatile",
-	"openrouter": "",
-	"ollama":     "llama3.2",
-	"deepseek":   "",
-	"mistral":    "",
-}
-
 // IsKnownProvider reports whether name is in ProviderOrder.
 func IsKnownProvider(name string) bool {
 	for _, n := range ProviderOrder {
@@ -83,35 +70,23 @@ func (c *Config) ResolveProvider(flagProvider string) (string, error) {
 	return "", fmt.Errorf("no provider configured and no provider env var set; run `gurt config path` to find your config")
 }
 
-// ResolveModel returns the model to use for the given provider and mode.
-// mode is "interactive" or "command"; an empty/other mode skips per-mode
-// lookup.
+// ResolveModel returns the model to use for the given provider. ""
+// means no model is known: the caller reports it.
 //
 // Precedence (highest wins):
 //  1. flagModel (from --model)
 //  2. GURT_MODEL env
-//  3. c.Interactive.Model or c.Command.Model (per mode)
-//  4. c.<provider>.Model
-//  5. defaultModels[provider]
-func (c *Config) ResolveModel(provider, mode, flagModel string) string {
+//  3. c.<provider>.Model
+//  4. Defaults().<provider>.Model
+func (c *Config) ResolveModel(provider, flagModel string) string {
 	if flagModel != "" {
 		return flagModel
 	}
 	if v := os.Getenv("GURT_MODEL"); v != "" {
 		return v
 	}
-	switch mode {
-	case "interactive":
-		if c.Interactive.Model != "" {
-			return c.Interactive.Model
-		}
-	case "command":
-		if c.Command.Model != "" {
-			return c.Command.Model
-		}
-	}
 	if m := c.Provider(provider).Model; m != "" {
 		return m
 	}
-	return defaultModels[provider]
+	return Defaults().Provider(provider).Model
 }

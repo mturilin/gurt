@@ -1,296 +1,188 @@
 # gurt — Product Requirements Document
 
-Status: **Draft v1** — 2026-05-16
+Status: **v1** — 2026-12-06 (supersedes the 2026-05-16 draft, which
+described gurt as an LLM extension of `man`)
 Owner: mturilin
 
 ## What
 
-`gurt` is an LLM-powered extension of the unix `man` command. It lets users
-read man pages with an attached chat REPL, and translate natural-language
-requests into shell commands with explicit confirm-before-execute.
+`gurt` is a command-line LLM client: send a prompt, get the reply. Any
+provider (Anthropic, Gemini, OpenAI and the OpenAI-compatible APIs),
+from a terminal or a script, as one static binary.
+
+```sh
+gurt "what does SIGHUP do to a daemon?"
+git diff --cached | gurt -s "Write a commit message for this diff."
+gurt -provider groq -model openai/gpt-oss-20b "pick a name for a cat"
+```
 
 ## Why
 
-`man` pages are dense, exhaustive, and bad at answering specific
-questions ("how do I sort by size?"). Users currently context-switch out
-to a browser or LLM chat to bridge the gap. `gurt` collapses that loop:
-the page, the question, and the answer live in one terminal session.
+Scripts that need a model (a commit-message hook, a pipeline step) kept
+depending on Node or Python tools that broke whenever the runtime moved
+(aicommit2 stopped working on each Node LTS change). A Go binary has no
+runtime to keep in step: install it once (mise, `go install` or a
+release download) and it runs on Linux and macOS, amd64 and arm64.
 
-Command mode addresses the inverse: users often know *what* they want to
-do but not the exact `gh`/`docker`/`rsync` invocation. Surfacing the
-proposed command and gating exec behind explicit confirmation gives users
-the speed of natural-language tooling without the foot-gun risk of
-silent execution.
+It is deliberately small, like Simon Willison's `llm` without the plugin
+system: text in, reply out, the provider and key set up once in config.
 
-## Modes
+## CLI surface
 
-### 1. Interactive mode
+| Command | Purpose |
+|---|---|
+| `gurt [flags] [text...]` | Send a prompt and print the reply. |
+| `gurt prompt [flags] [text...]` | The same, explicitly: for text that starts with a reserved word (`version`, `config`, `prompt`, `help`). |
+| `gurt config path` | Print the config file path. |
+| `gurt version` | Print the version. |
+| `gurt help` | Usage. |
 
-`gurt <command>` opens a **split-pane TUI**: man page rendered in a
-scrollable top pane, chat input + history in a bottom pane. The man
-page is the LLM context for the chat. The user can move focus between
-panes and resize the split.
+**The prompt** is the arguments joined by spaces, then, when stdin is
+not a terminal, everything read from stdin after a blank line. With no
+arguments and piped stdin, stdin alone is the prompt.
 
-**Layout**
+**Flags** (before the text):
 
-- Horizontal split, man on top, chat on bottom.
-- Default ratio 70/30 (`[interactive].pane_ratio = "70:30"`).
-- Focused pane has a bright lipgloss border; unfocused is dimmed.
-
-**Keybindings**
-
-| Key | Action | Where |
+| Flag | Default | Purpose |
 |---|---|---|
-| `Ctrl+W` then `j` / `k` | Move focus down / up between panes | global |
-| `Ctrl+W` then `+` / `-` | Grow / shrink man pane | global |
-| `Tab` | Cycle pane focus (alternative to `Ctrl+W k/j`) | global |
-| `Ctrl+C` | Quit gurt | global |
-| `Esc` | Cancel in-flight LLM stream | global |
-| `j` / `k`, `g` / `G`, `Ctrl+D` / `Ctrl+U`, `/`, `n` / `N` | Scroll, jump, page, search | man pane |
-| `q` | Quit gurt | man pane only |
-| Type + `Enter` | Send message | chat pane |
-| `Shift+Enter` | Newline in input | chat pane |
-| `Up` / `Down` | History prev / next (when input is at edges) | chat pane |
+| `-s <text>` | none | System prompt |
+| `-provider <name>` | see below | Provider |
+| `-model <name>` | see below | Model |
+| `-config <path>` | see below | Alternate config file |
+| `-max-tokens <n>` | 8192 | Output token limit |
+| `-timeout <dur>` | 2m | Limit for the API call (0 = none) |
+| `-no-pager` | off | Do not page long replies at a terminal |
+| `-v` | off | Print provider, model and config path to stderr |
 
-Both `Tab` and `Ctrl+W j/k` are wired so vim/zellij muscle memory and
-modern TUI muscle memory both work.
+**Output.** At a terminal the reply is rendered as markdown (glamour,
+`tokyo_night` style, wrapped to the terminal width, capped at 120
+columns) and paged when it does not fit (`less -R -F -X`). Piped,
+redirected or with `NO_COLOR` set, it is the plain reply text with one
+trailing newline.
 
-### 2. Command mode
+**Exit status.** 0 on a reply; 1 on any error, on an empty reply, and on
+a reply cut off at the token limit (the partial text is still printed);
+2 on a usage error. A script must never take half a reply for a whole
+one.
 
-`gurt do <natural-language request...>` sends the request to the LLM,
-which returns a proposed shell command. gurt displays the command,
-waits for explicit user confirmation, then executes it.
-
-**Safety contract — non-negotiable without a redesign discussion:**
-
-- Never execute without explicit confirmation.
-- No session-wide "trust" or auto-yes flag.
-- `--dry-run` shows the proposed command but refuses to exec even if
-  the user confirms.
-
-## CLI Surface
-
-### Subcommands
-
-| Subcommand | Purpose | v1? |
-|---|---|---|
-| `gurt <command>` | Interactive mode | ✅ |
-| `gurt do <request...>` | Command mode | ✅ |
-| `gurt ask <question...>` | General Q&A: no man anchor; LLM picks the tool. Output: command + explanation + variants (or knowledge-style paragraph for non-command questions). | ✅ |
-| `gurt man <cmd> <question...>` | Man-anchored Q&A: question about a specific command with that command's man page in LLM context. Same output format as `ask`. | ✅ |
-| `gurt man <cmd>` (no question) | Synonym for `gurt <cmd>` — opens interactive view (passthrough today, TUI in M4). | ✅ |
-| `gurt config path` | Print config file path | ✅ |
-| `gurt config get \| set \| list` | Manage config values | later |
-| `gurt setup` | Interactive provider setup wizard | later |
-| `gurt doctor` | Check provider health + key presence | later |
-| `gurt version` | Print version | ✅ |
-| `gurt help` | Help | ✅ |
-
-### Global flags
-
-| Flag | Env var | Purpose |
-|---|---|---|
-| `--provider <name>` | `GURT_PROVIDER` | Override active provider |
-| `--model <name>` | `GURT_MODEL` | Override model |
-| `--config <path>` | `GURT_CONFIG` | Alternate config file |
-| `-v, --verbose` | `GURT_VERBOSE=1` | Debug logging |
-| `--no-stream` | `GURT_NO_STREAM=1` | Disable SSE streaming (for piping/debug) |
-| `--dry-run` | — | Command mode: show but never exec |
-
-### Tool use
-
-Both `ask` and `man` expose a `load_man_page` tool to the LLM:
-
-```json
-{
-  "name": "load_man_page",
-  "description": "Load the man page for a unix command. Use this when you need to verify flags or syntax for a specific command before answering.",
-  "input_schema": {
-    "type": "object",
-    "properties": {
-      "command": { "type": "string" },
-      "section": { "type": "integer" }
-    },
-    "required": ["command"]
-  }
-}
-```
-
-- `ask` uses it heavily — the LLM doesn't have a man page in system context, so it pulls them as needed.
-- `man` already has the primary command's page in context but uses the tool to look up related commands (e.g. asking about `find` may pull `xargs`).
-- The tool-use loop is capped at 5 rounds to bound cost.
-- The returned page is truncated to ~8000 chars to fit context for very long pages (bash, ffmpeg).
-
-### Output format for `ask` and `man`
-
-The LLM produces **markdown**. The terminal renderer (glamour) styles
-it for the terminal with theme detection (light/dark), syntax
-highlighting for code blocks, and width-aware wrapping.
-
-For questions with a clear command answer:
-
-````
-```bash
-<primary command>
-```
-
-<2-5 sentence explanation, with `inline code` for flags/paths>
-
-## Variants
-
-- `<variant command>` — <when to use>
-- `<variant command>` — <when to use>
-````
-
-For pure-knowledge questions (`ask` only — e.g. "what is SIGKILL"),
-the LLM responds with clean markdown — short paragraphs, optional
-`##` headings, `inline code` for technical terms. No primary-command
-code block, no Variants section.
-
-When stdout is piped or `NO_COLOR` is set, raw markdown is emitted
-verbatim (clean for further processing).
+**No built-in instructions, no tools.** The model sees only what the
+caller sends. gurt adds no system prompt of its own.
 
 ### Pager
 
-Bat-style auto-pager: gurt pipes rendered output through `less -R -F -X`
-by default. The `-F` flag quits less immediately if content fits one
-screen, so short answers print inline without pager UI; long answers
-get the pager. The `-X` keeps content visible after less exits.
-
-Pager command resolution (highest wins):
-
-1. `GURT_PAGER` env
-2. `[default].pager` in config
-3. `PAGER` env
-4. Built-in default `less -R -F -X`
-
-Skip the pager entirely via `--no-pager` flag or `GURT_NO_PAGER=1`.
-The pager is also skipped when stdout isn't a TTY.
-
-### Deferred: bare natural language
-
-`gurt create a gh repo for this folder` (no `do` subcommand) is appealing
-but introduces magic parsing (when does the first word mean "command
-name" vs "start of a sentence"?). v1 requires the explicit `do`
-subcommand. Revisit in v2 once real usage shows the pattern.
+Pager command (highest wins): `GURT_PAGER` env → `[default].pager` →
+`PAGER` env → `less -R -F -X`. Skipped with `-no-pager`,
+`GURT_NO_PAGER=1`, or when stdout is not a terminal.
 
 ## Configuration
 
 ### File location
 
-- `$XDG_CONFIG_HOME/gurt/config.toml` (defaults to
-  `~/.config/gurt/config.toml`)
-- Override with `--config` flag or `GURT_CONFIG` env var
+`$XDG_CONFIG_HOME/gurt/config.toml` (default `~/.config/gurt/config.toml`).
+Override with `-config` or `GURT_CONFIG`. No file: built-in defaults.
 
-### Format
-
-**TOML.** Parsed via `github.com/BurntSushi/toml` (de facto Go TOML lib,
-no transitive deps).
-
-### Schema
+### Schema (TOML)
 
 ```toml
 [default]
-provider = "anthropic"
-max_chat_turns = 20
+provider = "gemini"                  # "" = auto-detect (below)
 pager = "less -R -F -X"
 
-[interactive]
-model = "claude-sonnet-4-6"          # smart for chat
-pane_ratio = "70:30"                 # man pane : chat pane
-
-[command]
-model = "claude-haiku-4-5-20251001"  # cheap/fast for one-shot suggestions
-
 [anthropic]
-env_key = "ANTHROPIC_API_KEY"
-model = "claude-sonnet-4-6"          # provider default if no per-mode override
+env_key = "ANTHROPIC_API_KEY"        # the variable holding the key
+model = "claude-sonnet-5-5"
 
 [openai]
-disabled = true
 env_key = "OPENAI_API_KEY"
-model = "gpt-4o"
+model = "gpt-6.1-sol"
 
 [gemini]
-disabled = true
 env_key = "GEMINI_API_KEY"
+model = "gemini-4-hydrogen"
 
 [groq]
-disabled = true
 env_key = "GROQ_API_KEY"
+model = "openai/gpt-oss-20b"
 
 [openrouter]
-disabled = true
+disabled = true                      # no default model: set one to use it
 env_key = "OPENROUTER_API_KEY"
 
 [ollama]
 disabled = true
-endpoint = "http://localhost:11434"
+endpoint = "http://localhost:11434"  # server root; gurt adds /v1
 model = "llama3.2"
+
+[deepseek]
+disabled = true
+env_key = "DEEPSEEK_API_KEY"
+
+[mistral]
+disabled = true
+env_key = "MISTRAL_API_KEY"
 ```
 
-### Provider selection precedence (highest wins)
+- Keys are never stored in the config: `env_key` names the environment
+  variable gurt reads the key from at run time.
+- `endpoint` overrides any provider's API base URL (a proxy, a gateway).
+- `disabled` only affects auto-detection; naming a provider uses it
+  anyway.
+- Keys from older gurt versions (`[interactive]`, `[command]`,
+  `max_chat_turns`) are ignored.
 
-1. `--provider` flag
-2. `GURT_PROVIDER` env var
-3. `[default].provider` in config
-4. **Auto-detect** — first non-disabled provider whose `env_key` is set
+### Provider selection (highest wins)
 
-### Model resolution precedence (highest wins)
+1. `-provider`
+2. `GURT_PROVIDER`
+3. `[default].provider`
+4. Auto-detect: the first provider in the order anthropic, openai,
+   gemini, groq, openrouter, ollama, deepseek, mistral that is not
+   disabled and whose `env_key` variable is set
 
-1. `--model` flag
-2. `GURT_MODEL` env var
-3. `[<mode>].model` where mode is `interactive` or `command`
-4. `[<provider>].model`
-5. Hardcoded fallback per provider
+### Model selection (highest wins)
 
-### Provider list (v1 spec, only Anthropic implemented)
+1. `-model`
+2. `GURT_MODEL`
+3. `[<provider>].model`
+4. The built-in default (`Defaults()` in `internal/config/config.go`).
+   OpenRouter, DeepSeek and Mistral have none; gurt says so instead of
+   calling the API.
 
-`anthropic`, `openai`, `gemini`, `groq`, `openrouter`, `ollama`,
-`deepseek`, `mistral`. All declared in config schema from day one so
-adding the implementation is a code change, not a config change.
+## Providers
 
-### Default behavior with no config file
+Three implementations behind `llm.Provider`:
 
-Fall through to env-var auto-detect with hardcoded default models per
-provider. `gurt --help` should print the example config block.
+- **Anthropic** — official `anthropic-sdk-go`.
+- **Gemini** — official `google.golang.org/genai`, the native Gemini
+  API (its OpenAI-compatible endpoint drops thought signatures, which
+  multi-turn tool use needs).
+- **OpenAI-compatible** — official `openai-go`, one client at each
+  provider's base URL: OpenAI, Groq, OpenRouter, Ollama, DeepSeek,
+  Mistral.
 
-## Implementation Notes
+A missing key or model is an error before any call. Requests send no
+temperature (current Claude and OpenAI reasoning models reject a
+non-default one).
 
-- **Language**: Go 1.26
-- **CLI lib**: stdlib `flag` + manual subcommand dispatch for v1. Move to
-  `cobra` only when subcommand help/nesting starts hurting.
-- **Config lib**: `github.com/BurntSushi/toml`
-- **LLM client (v1)**: `github.com/anthropics/anthropic-sdk-go` (official)
-- **Streaming**: SSE via SDK. `--no-stream` flag falls back to full-response.
-- **Markdown renderer**: `github.com/charmbracelet/glamour` for ask/man
-  output. Uses the bundled `tokyo_night` style for vibrant syntax
-  highlighting on code blocks (`chroma`). Wraps to terminal width
-  (capped at 120). In pipes or with `NO_COLOR`, emits raw markdown.
-- **TUI**: Charm stack — `github.com/charmbracelet/bubbletea`,
-  `lipgloss`, `bubbles`. Compose `viewport` (scrollable man text) and
-  `textarea` (chat input) inside a custom split-pane model. In-scope
-  for v1 — interactive mode is the primary UX.
-- **Man rendering**: capture `man <cmd>` stdout (with `MANPAGER=cat` and
-  width set via `MANWIDTH`) and feed into a `viewport`. ANSI from `man`
-  is preserved when the terminal supports it.
+The provider layer also supports tool use (tested, not used by the CLI
+today), kept for a possible chat or agent mode.
 
-## Out of Scope (for now)
+## Implementation notes
 
-- Bare-natural-language invocation (`gurt create a gh repo`)
-- `gurt config get/set/list`, `setup` wizard, `doctor`
-- Per-command custom prompts
-- Local caching of LLM responses
-- Plugins / extensions
-- Windows support
-- Audit log of executed commands (consider for v2 with command mode hardening)
+- Go (version from `go.mod`), stdlib `flag`, no CLI framework.
+- Config: `github.com/BurntSushi/toml`. Rendering: `charmbracelet/glamour`.
+- Distribution: GoReleaser (`.goreleaser.yaml`) builds static
+  linux/darwin × amd64/arm64 archives on a pushed `v*` tag
+  (`.github/workflows/release.yml`). Install with
+  `mise use -g github:mturilin/gurt` or
+  `go install github.com/mturilin/gurt@latest`.
 
-## Open Questions
+## Out of scope (for now)
 
-- Should command mode support multi-step plans (LLM proposes 3 commands,
-  user steps through each)? Probably v2.
-- Should interactive mode persist chat history across sessions per
-  command? E.g., `~/.local/share/gurt/history/ls.jsonl`. Probably v2.
-- Allowlist / sandbox layer for command mode beyond confirmation —
-  needed before this tool gets used in CI or scripts? Likely yes
-  eventually, not in v1.
+- Conversations / chat mode, history, templates, plugins.
+- Streaming output.
+- Attachments (images, files) beyond piping text.
+- Windows.
+- Removed in v1 (2026-12-06): the man-page Q&A (`ask`, `man`), the
+  `gurt <command>` man view and its planned split-pane TUI, and `do`
+  (natural language → shell command).

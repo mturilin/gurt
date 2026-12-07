@@ -1,13 +1,15 @@
-// What: gurt entry point — parses argv[1] as a subcommand and dispatches.
-// Why: Centralizes routing so each subcommand handler is a small,
-//      isolated function in its own file. Avoids a CLI framework
-//      dependency until subcommands grow enough to justify cobra.
-// Design notes: Stdlib only. Unknown first-arg is treated as a command
-//      name and falls through to the interactive-mode handler (currently
-//      a man passthrough until M4 lands the split-pane TUI).
-// Gotchas: Global flags (--provider, --model, ...) are NOT parsed here;
-//      each subcommand parses its own flag set when it needs them. This
-//      will be revisited if/when we adopt cobra.
+// What: gurt entry point — a command-line LLM client. `gurt <text>`
+//       sends a prompt; a few reserved words are subcommands.
+// Why: One static binary that calls any provider (Anthropic, Gemini,
+//      OpenAI and OpenAI-compatible APIs) from a shell or a script, with
+//      no language runtime to install or keep in step (the reason
+//      Node-based tools broke on each Node upgrade).
+// Design notes: Stdlib flag parsing and a flat switch; no CLI framework.
+//      Anything that is not a reserved word (version, config, prompt,
+//      help) is a prompt, flags included, so `gurt -s "..." text` works.
+//      With no arguments and piped stdin, stdin is the prompt.
+// Gotchas: A prompt whose first word is a reserved word needs the
+//      explicit form: `gurt prompt version history of git`.
 
 package main
 
@@ -16,16 +18,20 @@ import (
 	"os"
 )
 
-const usage = `usage: gurt <command>           interactive mode (M4: split-pane TUI; currently: man passthrough)
-       gurt ask <question...>   general question — command + explanation + variants, knowledge fallback for non-command questions
-       gurt man <cmd> [<q...>]  man-anchored Q&A (with question) or interactive view (without)
-       gurt do <request...>     command suggestion + confirm exec (M3)
-       gurt config path         print config file path
-       gurt version             print version
-       gurt help                this help`
+const usage = `usage: gurt [flags] [text...]          send a prompt (text, then piped stdin) and print the reply
+       gurt prompt [flags] [text...]   the same, for text that starts with a reserved word
+       gurt config path                print config file path
+       gurt version                    print version
+       gurt help                       this help
+
+Run 'gurt prompt -h' for the flags.`
 
 func main() {
 	if len(os.Args) < 2 {
+		if stdinPiped() {
+			cmdPrompt(nil)
+			return
+		}
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
@@ -39,16 +45,16 @@ func main() {
 		cmdConfig(rest)
 	case "help", "--help", "-h":
 		fmt.Println(usage)
-	case "ask":
-		cmdAsk(rest)
-	case "man":
-		cmdMan(rest)
-	case "do":
-		fmt.Fprintln(os.Stderr, "gurt: `do` not yet implemented (coming in M3)")
-		os.Exit(1)
+	case "prompt":
+		cmdPrompt(rest)
 	default:
-		// Interactive mode for `gurt <command>`. Until M4 lands the
-		// split-pane TUI, this is a thin passthrough to `man`.
-		cmdInteractiveFallback(sub, rest)
+		cmdPrompt(os.Args[1:])
 	}
+}
+
+// stdinPiped reports whether stdin is a pipe or file rather than a
+// terminal.
+func stdinPiped() bool {
+	info, err := os.Stdin.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice == 0
 }

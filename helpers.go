@@ -1,16 +1,15 @@
-// What: Shared helpers used by the `ask` and `man` subcommands —
-//       config loading, provider/model resolution, provider
-//       construction, the tool-use loop, and a fatal-error printer.
-// Why: Pull common scaffolding out of cmd_ask.go and cmd_man.go so the
-//      subcommand files stay focused on their prompts and arg parsing.
-// Design notes: runToolLoop drives the LLM call → tool execution →
-//      followup-call cycle. It mutates the local copy of req.Messages
-//      to extend the transcript, and caps iterations at
-//      maxToolLoopRounds so a misbehaving model can't burn unbounded
-//      tokens. The cap defined in tools.go is also referenced here.
+// What: Shared helpers for gurt's commands — config loading,
+//       provider/model resolution, provider construction, and a
+//       fatal-error printer.
+// Why: Keeps cmd_prompt.go about the prompt itself, and gives any later
+//      command (a chat mode, say) the same setup path.
+// Design notes: Requests set no temperature and a generous token limit:
+//      current Claude and OpenAI reasoning models reject a non-default
+//      temperature, and thinking models spend output tokens on reasoning
+//      before the answer, so a tight limit returns an empty reply.
 // Gotchas: fatalf is a generic name in package main — keep callers
 //      passing a prefix string so the user-facing error makes clear
-//      which subcommand failed.
+//      which command failed.
 
 package main
 
@@ -18,10 +17,14 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/mturilin/gurt/internal/config"
 	"github.com/mturilin/gurt/internal/llm"
 )
+
+// answerMaxTokens is the default output-token limit.
+const answerMaxTokens = 8192
 
 // loadConfig resolves the config path (Locate() unless overridden), then
 // loads it. Returns the loaded Config plus the path actually used (for
@@ -42,65 +45,89 @@ func loadConfig(override string) (*config.Config, string, error) {
 	return cfg, path, nil
 }
 
-// resolve returns (providerName, modelName) for the given flags and
-// mode ("interactive" | "command").
-func resolve(cfg *config.Config, providerFlag, modelFlag, mode string) (string, string, error) {
+// resolve returns (providerName, modelName) for the given flags. It
+// fails when no model is known for the provider.
+func resolve(cfg *config.Config, providerFlag, modelFlag string) (string, string, error) {
 	provName, err := cfg.ResolveProvider(providerFlag)
 	if err != nil {
 		return "", "", err
 	}
-	modelName := cfg.ResolveModel(provName, mode, modelFlag)
+	modelName := cfg.ResolveModel(provName, modelFlag)
+	if err := requireModel(provName, modelName); err != nil {
+		return "", "", err
+	}
 	return provName, modelName, nil
 }
 
-// buildProvider constructs the concrete llm.Provider for the named
-// provider. Only Anthropic is implemented in M2; others return a clear
-// "not implemented" error so users discover the limitation cleanly.
-func buildProvider(name string, cfg *config.Config) (llm.Provider, error) {
-	switch name {
-	case "anthropic":
-		return llm.NewAnthropic(cfg.Anthropic.EnvKey)
-	default:
-		return nil, fmt.Errorf("provider %q is declared in config but not yet implemented (only anthropic is wired)", name)
-	}
+// openAICompatibleURLs are the public API base URLs of the providers
+// served by llm.OpenAICompatible. "" keeps the SDK default
+// (api.openai.com). A provider's `endpoint` in config overrides these.
+var openAICompatibleURLs = map[string]string{
+	"openai":     "",
+	"groq":       "https://api.groq.com/openai/v1",
+	"openrouter": "https://openrouter.ai/api/v1",
+	"deepseek":   "https://api.deepseek.com/v1",
+	"mistral":    "https://api.mistral.ai/v1",
+	"ollama":     "", // from endpoint, see below
 }
 
-// runToolLoop drives the LLM call until the model returns a final
-// answer (StopReason != "tool_use") or the loop cap is hit. Each tool
-// call requested by the model is dispatched via runToolUse and the
-// result is appended to the transcript before the next call.
-//
-// Returns the final accumulated text from the model.
-func runToolLoop(ctx context.Context, provider llm.Provider, req llm.Request) (string, error) {
-	for round := 0; round < maxToolLoopRounds; round++ {
-		resp, err := provider.Complete(ctx, req)
-		if err != nil {
-			return "", err
+// buildProvider constructs the concrete llm.Provider for the named
+// provider. The API key comes from the environment variable the
+// provider's `env_key` names; a missing key is an error here rather than
+// a 401 from the API. Ollama needs no key: its `endpoint` is the server
+// root, and its OpenAI-compatible API is under /v1.
+func buildProvider(name string, cfg *config.Config) (llm.Provider, error) {
+	p := cfg.Provider(name)
+	apiKey := func() (string, error) {
+		if p.EnvKey == "" {
+			return "", fmt.Errorf("%s: no env_key set in [%s]", name, name)
 		}
-		if resp.StopReason != "tool_use" {
-			return resp.Text, nil
+		v := os.Getenv(p.EnvKey)
+		if v == "" {
+			return "", fmt.Errorf("%s: environment variable %s is not set (env_key in [%s])", name, p.EnvKey, name)
 		}
-
-		// Append the assistant turn that requested the tool calls.
-		req.Messages = append(req.Messages, llm.Message{
-			Role:     llm.RoleAssistant,
-			Text:     resp.Text,
-			ToolUses: resp.ToolUses,
-		})
-
-		// Run each tool and collect results.
-		results := make([]llm.ToolResult, 0, len(resp.ToolUses))
-		for _, use := range resp.ToolUses {
-			results = append(results, runToolUse(use))
-		}
-
-		// Append the user turn with all tool results.
-		req.Messages = append(req.Messages, llm.Message{
-			Role:        llm.RoleUser,
-			ToolResults: results,
-		})
+		return v, nil
 	}
-	return "", fmt.Errorf("tool loop exceeded %d rounds without a final answer", maxToolLoopRounds)
+
+	switch name {
+	case "anthropic":
+		return llm.NewAnthropic(p.EnvKey)
+	case "gemini":
+		key, err := apiKey()
+		if err != nil {
+			return nil, err
+		}
+		return llm.NewGemini(context.Background(), key, p.Endpoint)
+	case "ollama":
+		base := strings.TrimSuffix(p.Endpoint, "/")
+		if base == "" {
+			base = "http://localhost:11434"
+		}
+		if !strings.HasSuffix(base, "/v1") {
+			base += "/v1"
+		}
+		return llm.NewOpenAICompatible(name, "ollama", base), nil
+	}
+	if base, ok := openAICompatibleURLs[name]; ok {
+		key, err := apiKey()
+		if err != nil {
+			return nil, err
+		}
+		if p.Endpoint != "" {
+			base = p.Endpoint
+		}
+		return llm.NewOpenAICompatible(name, key, base), nil
+	}
+	return nil, fmt.Errorf("unknown provider %q", name)
+}
+
+// requireModel turns an unresolved model into an error that says where to
+// set one.
+func requireModel(provider, model string) error {
+	if model != "" {
+		return nil
+	}
+	return fmt.Errorf("no model for provider %s: pass --model, set GURT_MODEL, or set model in [%s]", provider, provider)
 }
 
 func fatalf(prefix, format string, args ...any) {

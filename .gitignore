@@ -1,6 +1,9 @@
 # Compiled binary
 /gurt
 
+# GoReleaser output
+/dist/
+
 # Test artifacts
 *.test
 *.out

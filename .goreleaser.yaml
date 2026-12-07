@@ -1,0 +1,46 @@
+# What: GoReleaser config — builds gurt release binaries for Linux and
+#       macOS on amd64 and arm64 and attaches them to the GitHub release.
+# Why: gurt is installed with mise (`github:mturilin/gurt`), which picks the
+#      asset for the machine's OS and architecture from the latest release;
+#      no Go toolchain needed on the machine.
+# Design notes: CGO off, so the binaries are static and run on any distro.
+#      Archive names keep Go's os/arch words (gurt_<ver>_linux_arm64.tar.gz),
+#      which mise's asset matching recognizes. The version is stamped into
+#      main.version (cmd_version.go).
+# Gotchas: Run by .github/workflows/release.yml on a pushed v* tag. Local
+#      check: `goreleaser check`; local dry build (this machine's target
+#      only): `goreleaser build --snapshot --clean --single-target`.
+#      Avoid a full local `goreleaser release --snapshot`: it builds all four
+#      targets in parallel and took ~9G RAM, getting OOM-killed on a 16G
+#      laptop (2026-12-06). If you need all targets, add `--parallelism 1`.
+version: 2
+
+project_name: gurt
+
+before:
+  hooks:
+    - go mod tidy
+    - go test ./...
+
+builds:
+  - env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"

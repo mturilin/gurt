@@ -2,11 +2,45 @@
 
 ## Goal
 
-Build `gurt`: an LLM-powered extension of the unix `man` command, with two
-modes — interactive (man-page + chat) and command-suggestion (natural
-language → shell command, with confirmation before execution).
+`gurt` is a command-line LLM client in Go: send a prompt, print the
+reply, any provider, one static binary for terminals and scripts
+(docs/PRD.md). Until 2026-12-06 it was planned as an LLM extension of
+`man` with a split-pane TUI and a command mode; that was dropped.
 
 ## Current State
+
+**M2.7 (2026-12-06, uncommitted)** — gurt becomes a plain LLM client:
+all providers, prompt as the only command, release binaries.
+
+- Redesign: `gurt [flags] [text...]` sends a prompt (args, then piped
+  stdin after a blank line; stdin alone when there are no args);
+  `gurt prompt ...` is the explicit form. Flags: `-s`, `-provider`,
+  `-model`, `-config`, `-max-tokens` (8192), `-timeout` (2m),
+  `-no-pager`, `-v`. Rendered markdown + pager at a terminal, plain
+  text when piped. Exit 1 on an empty or truncated reply.
+- Removed: `ask`, `man`, `do`, the `gurt <command>` man passthrough,
+  the `load_man_page` tool and tool loop, the per-mode config sections
+  (`[interactive]`, `[command]`) and `max_chat_turns`; old configs still
+  load (unknown keys are ignored, tested).
+- Providers: `internal/llm/gemini.go` (genai SDK; the model's own
+  Content is replayed via `Message.Raw`/`Response.Raw`, as Gemini
+  requires for thought signatures in tool use; synthetic `call_<n>` IDs
+  when Gemini sends none) and `internal/llm/openai.go` (openai-go SDK;
+  openai, groq, openrouter, ollama, deepseek, mistral). `buildProvider`
+  (helpers.go) wires all eight; a missing key or model is an error
+  before any call. Tool support stays in the provider layer, unused.
+- Defaults: claude-sonnet-5-5, gpt-6.1-sol, gemini-4-hydrogen, groq
+  openai/gpt-oss-20b. OpenAI, Gemini and Groq auto-detect. `Defaults()`
+  is the single source of default models.
+- Release: `.goreleaser.yaml` + `.github/workflows/release.yml` (on a
+  `v*` tag); version stamped into `main.version`. No tag pushed yet.
+- Tests: OpenAI-compatible round trip against httptest, Gemini
+  translation, prompt assembly, model resolution, old-config loading.
+  Live-checked on gemini-4-hydrogen, groq openai/gpt-oss-20b and
+  claude-haiku-5-5.
+
+Milestones M1–M2.6 below describe the man-oriented design that M2.7
+replaced; kept for history.
 
 **M2.6 complete (2026-05-16)** — markdown output + glamour renderer +
 bat-style pager. LLM speaks markdown; `render.go` is now a thin
@@ -62,10 +96,9 @@ but not pushed yet; M2.6 uncommitted).
 - **Product spec lives in `docs/PRD.md`** (drafted 2026-05-16) — modes,
   CLI surface, config schema, provider/model resolution, safety contract.
   Read it before changing product behavior.
-- Two-mode design is the load-bearing product idea — interactive vs.
-  command. See `AGENTS.md` and the PRD.
-- Command mode must always confirm before executing. This is
-  non-negotiable unless explicitly redesigned.
+- gurt adds nothing to the prompt (no system prompt, no tools): scripts
+  rely on the model seeing only what they send.
+- Scripts rely on the exit status and plain-text output in pipes.
 
 ## Files / Systems Involved
 
@@ -96,34 +129,27 @@ Result: folder renamed. Git repo carried over (no commits to update).
 - **Stdlib-first**: no third-party deps in the scaffold. Add libraries only
   when each has a clear job.
 - GitHub repo: `mturilin/gurt` (renamed from `woman` on 2026-05-16, public).
+- Providers through official SDKs only (Anthropic, genai, openai-go);
+  one OpenAI-compatible client for the six providers that speak that
+  format (2026-12-06).
+- Work on gurt is tracked here in HANDOFF.md; the repo has no issue
+  tracker (2026-12-06).
 
 ## Open Questions
 
-- **LLM backend?** Claude API first (Anthropic SDK for Go), with a
-  provider interface so Ollama/local can be added later? Or pluggable from
-  day one?
-- **CLI library?** Stdlib `flag` is enough for now; `cobra` if subcommands
-  proliferate. Decide when the second subcommand appears.
-- **TUI library?** Likely `bubbletea` + `lipgloss` for interactive mode.
-  Defer until interactive mode is actually being built.
-- **How does command mode resolve a request to a command?** Pure LLM
-  generation, or LLM + curated tool/command catalog?
-- **Safety beyond confirm-before-exec?** Allowlist, dry-run preview,
-  sandbox, audit log?
-- **Distribution?** `go install`, prebuilt release binaries, AUR pkg?
+- None open. Settled 2026-12-06: providers are pluggable through
+  `llm.Provider` (all eight implemented); stdlib `flag` stays; no TUI
+  and no command mode (gurt is a plain client); distribution is
+  GoReleaser binaries installed with mise.
 
 ## Next Steps
 
-1. **M3 — `do` subcommand**: NL → proposed command → confirm `[y/N]` →
-   exec. Reuse the flag parsing pattern from `cmd_ask.go`. Different
-   system prompt (no manpage context; emit only the bare command, no
-   explanation). Enforce `--dry-run`.
-2. **M4 — Interactive split-pane TUI**: add `bubbletea`/`lipgloss`/
-   `bubbles`, build `internal/tui/` with viewport (man) + textarea
-   (chat). Add streaming to `llm.Provider`. Wire `cmd_interactive.go`
-   and remove `cmd_man.go`.
-3. Push remaining commits to `origin/main` whenever ready.
-4. Reach for `cobra` only if subcommand help/nesting starts hurting.
+1. Commit M2.7, push, tag `v0.1.0` (the release workflow builds the
+   binaries), then install with `mise use -g github:mturilin/gurt`.
+2. Wire the chezmoi commit-message hook to `gurt` (dotfiles issue
+   chezmoi-jsx).
+3. Later, only if wanted: streaming output, a chat mode (the provider
+   layer already does tool use).
 
 ## Resume Prompt
 

@@ -9,6 +9,7 @@
 package config
 
 import (
+	"os"
 	"testing"
 )
 
@@ -108,53 +109,59 @@ func TestResolveModel_FlagWins(t *testing.T) {
 	clearProviderEnv(t)
 	t.Setenv("GURT_MODEL", "from-env")
 	c := Defaults()
-	c.Interactive.Model = "from-interactive"
-	got := c.ResolveModel("anthropic", "interactive", "from-flag")
-	if got != "from-flag" {
+	c.Anthropic.Model = "from-config"
+	if got := c.ResolveModel("anthropic", "from-flag"); got != "from-flag" {
 		t.Errorf("got %q, want from-flag", got)
 	}
 }
 
-func TestResolveModel_EnvBeatsPerMode(t *testing.T) {
+func TestResolveModel_EnvBeatsConfig(t *testing.T) {
 	clearProviderEnv(t)
 	t.Setenv("GURT_MODEL", "from-env")
 	c := Defaults()
-	c.Interactive.Model = "from-interactive"
-	got := c.ResolveModel("anthropic", "interactive", "")
-	if got != "from-env" {
+	c.Anthropic.Model = "from-config"
+	if got := c.ResolveModel("anthropic", ""); got != "from-env" {
 		t.Errorf("got %q, want from-env", got)
 	}
 }
 
-func TestResolveModel_PerModeBeatsPerProvider(t *testing.T) {
+func TestResolveModel_ConfigBeatsDefault(t *testing.T) {
 	clearProviderEnv(t)
 	c := Defaults()
-	c.Interactive.Model = "from-interactive"
-	c.Command.Model = "from-command"
-	if got := c.ResolveModel("anthropic", "interactive", ""); got != "from-interactive" {
-		t.Errorf("interactive: got %q, want from-interactive", got)
-	}
-	if got := c.ResolveModel("anthropic", "command", ""); got != "from-command" {
-		t.Errorf("command: got %q, want from-command", got)
+	c.Gemini.Model = "from-config"
+	if got := c.ResolveModel("gemini", ""); got != "from-config" {
+		t.Errorf("got %q, want from-config", got)
 	}
 }
 
-func TestResolveModel_PerProviderBeatsHardcoded(t *testing.T) {
-	clearProviderEnv(t)
-	c := Defaults()
-	// Anthropic.Model is set to "claude-sonnet-4-6" by Defaults()
-	got := c.ResolveModel("anthropic", "interactive", "")
-	if got != "claude-sonnet-4-6" {
-		t.Errorf("got %q, want claude-sonnet-4-6", got)
-	}
-}
-
-func TestResolveModel_FallbackToHardcoded(t *testing.T) {
+func TestResolveModel_FallbackToDefault(t *testing.T) {
 	clearProviderEnv(t)
 	c := Defaults()
 	c.Anthropic.Model = ""
-	got := c.ResolveModel("anthropic", "interactive", "")
-	if got != "claude-sonnet-4-6" {
-		t.Errorf("got %q, want claude-sonnet-4-6 (hardcoded fallback)", got)
+	if got := c.ResolveModel("anthropic", ""); got != "claude-sonnet-5-5" {
+		t.Errorf("got %q, want claude-sonnet-5-5 (built-in default)", got)
+	}
+}
+
+func TestResolveModel_NoDefaultIsEmpty(t *testing.T) {
+	clearProviderEnv(t)
+	c := Defaults()
+	if got := c.ResolveModel("openrouter", ""); got != "" {
+		t.Errorf("got %q, want empty (openrouter has no default model)", got)
+	}
+}
+
+func TestLoad_IgnoresRetiredKeys(t *testing.T) {
+	path := t.TempDir() + "/config.toml"
+	old := "[default]\nprovider = \"gemini\"\nmax_chat_turns = 20\n\n[interactive]\nmodel = \"x\"\npane_ratio = \"70:30\"\n\n[command]\nmodel = \"y\"\n"
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(path)
+	if err != nil {
+		t.Fatalf("old config must still load: %v", err)
+	}
+	if c.Default.Provider != "gemini" {
+		t.Errorf("provider = %q, want gemini", c.Default.Provider)
 	}
 }

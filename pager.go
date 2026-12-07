@@ -22,7 +22,7 @@ import (
 
 const defaultPager = "less -R -F -X"
 
-// emitAnswer is the single output path for `ask`/`man`: render the
+// emitAnswer is the single output path for replies: render the
 // markdown, then either print to stdout directly or pipe through the
 // configured pager based on TTY/env/flag.
 //

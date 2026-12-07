@@ -11,6 +11,10 @@
 //      is "tool_use", run the requested tools, append both the assistant
 //      turn (with ToolUses) and a user turn (with ToolResults), then
 //      call Complete again. Implementations should NOT loop internally.
+//      Copy Response.Raw into the assistant Message so providers that
+//      need their own turn format back (Gemini) can replay it.
+//      Implementations map their stop reasons onto Anthropic's names
+//      ("end_turn", "tool_use", "max_tokens") so callers check one set.
 
 package llm
 
@@ -41,6 +45,12 @@ type Message struct {
 	Text        string       // plain text turn
 	ToolUses    []ToolUse    // assistant turn requesting tool calls
 	ToolResults []ToolResult // user turn returning tool results
+	// Raw is the provider's own form of an assistant turn, copied from
+	// Response.Raw. A provider that recognises its type replays it
+	// verbatim instead of rebuilding the turn from Text/ToolUses; Gemini
+	// needs this to send back thought signatures on function calls.
+	// Other providers ignore it.
+	Raw any
 }
 
 type Role string
@@ -78,4 +88,5 @@ type Response struct {
 	Text       string    // text content (may be empty if only tool_use was returned)
 	ToolUses   []ToolUse // tool calls requested by the model
 	StopReason string    // "end_turn" | "tool_use" | "max_tokens" | "stop_sequence" | ...
+	Raw        any       // provider-native assistant turn; see Message.Raw
 }
