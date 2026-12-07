@@ -13,7 +13,7 @@ from a terminal or a script, as one static binary.
 ```sh
 gurt "what does SIGHUP do to a daemon?"
 git diff --cached | gurt -s "Write a commit message for this diff."
-gurt -provider groq -model openai/gpt-oss-20b "pick a name for a cat"
+gurt --provider groq --model openai/gpt-oss-20b "pick a name for a cat"
 ```
 
 ## Why
@@ -41,29 +41,35 @@ system: text in, reply out, the provider and key set up once in config.
 not a terminal, everything read from stdin after a blank line. With no
 arguments and piped stdin, stdin alone is the prompt.
 
-**Flags** (before the text):
+**Flags** (GNU-style, before the text):
 
 | Flag | Default | Purpose |
 |---|---|---|
-| `-s <text>` | none | System prompt |
-| `-provider <name>` | see below | Provider |
-| `-model <name>` | see below | Model |
-| `-config <path>` | see below | Alternate config file |
-| `-max-tokens <n>` | 8192 | Output token limit |
-| `-timeout <dur>` | 2m | Limit for the API call (0 = none) |
-| `-no-pager` | off | Do not page long replies at a terminal |
-| `-v` | off | Print provider, model and config path to stderr |
+| `-s`, `--system <text>` | none | System prompt |
+| `-p`, `--provider <name>` | see below | Provider |
+| `-m`, `--model <name>` | see below | Model |
+| `-c`, `--config <path>` | see below | Alternate config file |
+| `--max-tokens <n>` | 8192 | Output token limit |
+| `-t`, `--timeout <dur>` | 2m | Limit for the API call (0 = none) |
+| `--no-pager` | off | Do not page long replies at a terminal |
+| `-v`, `--verbose` | off | Print provider, model, config path (and redacted secret rules/lines) to stderr |
+| `--no-secrets` | off | Scan prompt with gitleaks; refuse to send and exit 1 on any finding |
+| `--redact` | off | Scan prompt with gitleaks and replace each finding with `[REDACTED]` before sending |
 
 **Output.** At a terminal the reply is rendered as markdown (glamour,
 `tokyo_night` style, wrapped to the terminal width, capped at 120
-columns) and paged when it does not fit (`less -R -F -X`). Piped,
-redirected or with `NO_COLOR` set, it is the plain reply text with one
-trailing newline.
+columns) and paged when it does not fit (`less -R -F -X`). Piped or
+redirected, control characters (except tab and newline), ANSI/terminal
+escape sequences, and invisible Unicode (bidi overrides, zero-width,
+tag characters) are stripped by default, and the plain reply text is
+printed with one trailing newline. With `NO_COLOR` set at a terminal,
+plain text is printed without styling.
 
-**Exit status.** 0 on a reply; 1 on any error, on an empty reply, and on
-a reply cut off at the token limit (the partial text is still printed);
-2 on a usage error. A script must never take half a reply for a whole
-one.
+**Exit status.** 0 on a reply; 1 on any error, on a `--no-secrets`
+finding (nothing is sent; rule ID and line are printed to stderr, never
+the secret value), on an empty reply, and on a reply cut off at the
+token limit (the partial text is still printed); 2 on a usage error. A
+script must never take half a reply for a whole one.
 
 **No built-in instructions, no tools.** The model sees only what the
 caller sends. gurt adds no system prompt of its own.
@@ -71,7 +77,7 @@ caller sends. gurt adds no system prompt of its own.
 ### Pager
 
 Pager command (highest wins): `GURT_PAGER` env → `[default].pager` →
-`PAGER` env → `less -R -F -X`. Skipped with `-no-pager`,
+`PAGER` env → `less -R -F -X`. Skipped with `--no-pager`,
 `GURT_NO_PAGER=1`, or when stdout is not a terminal.
 
 ## Configuration
@@ -79,7 +85,7 @@ Pager command (highest wins): `GURT_PAGER` env → `[default].pager` →
 ### File location
 
 `$XDG_CONFIG_HOME/gurt/config.toml` (default `~/.config/gurt/config.toml`).
-Override with `-config` or `GURT_CONFIG`. No file: built-in defaults.
+Override with `--config` (`-c`) or `GURT_CONFIG`. No file: built-in defaults.
 
 ### Schema (TOML)
 
@@ -132,7 +138,7 @@ env_key = "MISTRAL_API_KEY"
 
 ### Provider selection (highest wins)
 
-1. `-provider`
+1. `--provider` (`-p`)
 2. `GURT_PROVIDER`
 3. `[default].provider`
 4. Auto-detect: the first provider in the order anthropic, openai,
@@ -141,7 +147,7 @@ env_key = "MISTRAL_API_KEY"
 
 ### Model selection (highest wins)
 
-1. `-model`
+1. `--model` (`-m`)
 2. `GURT_MODEL`
 3. `[<provider>].model`
 4. The built-in default (`Defaults()` in `internal/config/config.go`).
@@ -169,8 +175,8 @@ today), kept for a possible chat or agent mode.
 
 ## Implementation notes
 
-- Go (version from `go.mod`), stdlib `flag`, no CLI framework.
-- Config: `github.com/BurntSushi/toml`. Rendering: `charmbracelet/glamour`.
+- Go (version from `go.mod`), GNU-style flags via `github.com/spf13/pflag`, no CLI framework.
+- Config: `github.com/BurntSushi/toml`. Rendering: `charmbracelet/glamour`. Secret scanning: `github.com/zricethezav/gitleaks/v8`.
 - Distribution: GoReleaser (`.goreleaser.yaml`) builds static
   linux/darwin × amd64/arm64 archives on a pushed `v*` tag
   (`.github/workflows/release.yml`). Install with

@@ -8,21 +8,27 @@
 //      stdin is not a terminal, everything read from stdin, separated by
 //      a blank line. So `git diff | gurt "Summarize:"` and `gurt < file`
 //      both work. No built-in system prompt and no tools: the model sees
-//      only what the caller sends (`-s` adds a system prompt). At a
-//      terminal the reply is rendered as markdown and paged when long;
-//      piped or redirected it is the plain text (render.go, pager.go).
-// Gotchas: Exit status is 1 on any failure, including an empty reply and
-//      a reply cut off at the token limit (the partial text is still
-//      printed, and a note goes to stderr): a caller must not take half a
-//      commit message for a whole one. Stdin is read whenever it is not a
-//      terminal, so a caller with a stdin pipe that never closes waits
-//      forever; give it </dev/null. -timeout covers the API call only.
+//      only what the caller sends (`-s`/`--system` adds a system prompt).
+//      At a terminal the reply is rendered as markdown and paged when
+//      long; piped or redirected it is sanitized (control chars, ANSI
+//      escapes, invisible Unicode stripped) and printed as plain text
+//      (sanitize.go, render.go, pager.go). `--no-secrets` and `--redact`
+//      scan the prompt with gitleaks before sending (secrets.go).
+// Gotchas: Exit status is 1 on any failure, including an empty reply, a
+//      reply cut off at the token limit (the partial text is still
+//      printed, and a note goes to stderr), and a `--no-secrets` match:
+//      a caller must not take half a commit message for a whole one.
+//      Stdin is read whenever it is not a terminal, so a caller with a
+//      stdin pipe that never closes waits forever; give it </dev/null.
+//      `--timeout` covers the API call only. Flags must appear before the
+//      prompt text (interspersed flags are disabled so prompt words like
+//      `-r` are not parsed as gurt flags).
 
 package main
 
 import (
 	"context"
-	"flag"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -30,27 +36,69 @@ import (
 	"time"
 
 	"github.com/mturilin/gurt/internal/llm"
+	"github.com/spf13/pflag"
 )
 
-func cmdPrompt(args []string) {
-	fs := flag.NewFlagSet("prompt", flag.ExitOnError)
-	system := fs.String("s", "", "System prompt")
-	providerFlag := fs.String("provider", "", "Override provider (anthropic, openai, gemini, groq, ...)")
-	modelFlag := fs.String("model", "", "Override model")
-	cfgPath := fs.String("config", "", "Alternate config path")
-	maxTokens := fs.Int("max-tokens", answerMaxTokens, "Output token limit")
-	timeout := fs.Duration("timeout", 2*time.Minute, "Limit for the API call (0 = none)")
-	verbose := fs.Bool("v", false, "Verbose logging to stderr")
-	noPager := fs.Bool("no-pager", false, "Do not page long replies at a terminal")
+type promptFlags struct {
+	system    string
+	provider  string
+	model     string
+	config    string
+	maxTokens int
+	timeout   time.Duration
+	noPager   bool
+	verbose   bool
+	noSecrets bool
+	redact    bool
+}
+
+func newPromptFlagSet(f *promptFlags, out io.Writer) *pflag.FlagSet {
+	fs := pflag.NewFlagSet("prompt", pflag.ContinueOnError)
+	fs.SetOutput(out)
+	fs.SetInterspersed(false)
+	fs.SortFlags = false
+
+	fs.StringVarP(&f.system, "system", "s", "", "System prompt")
+	fs.StringVarP(&f.provider, "provider", "p", "", "Override provider (anthropic, openai, gemini, groq, ...)")
+	fs.StringVarP(&f.model, "model", "m", "", "Override model")
+	fs.StringVarP(&f.config, "config", "c", "", "Alternate config path")
+	fs.IntVar(&f.maxTokens, "max-tokens", answerMaxTokens, "Output token limit")
+	fs.DurationVarP(&f.timeout, "timeout", "t", 2*time.Minute, "Limit for the API call (0 = none)")
+	fs.BoolVar(&f.noPager, "no-pager", false, "Do not page long replies at a terminal")
+	fs.BoolVarP(&f.verbose, "verbose", "v", false, "Verbose logging to stderr")
+	fs.BoolVar(&f.noSecrets, "no-secrets", false, "Scan prompt for secrets; refuse to send and exit 1 on any finding")
+	fs.BoolVar(&f.redact, "redact", false, "Scan prompt for secrets and replace each finding with [REDACTED]")
+
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: gurt [flags] [text...]   (stdin, when piped, is appended)")
+		fmt.Fprintln(out, "usage: gurt [flags] [text...]   (stdin, when piped, is appended)")
 		fs.PrintDefaults()
 	}
+	return fs
+}
+
+func parsePromptFlags(args []string, out io.Writer) (promptFlags, []string, *pflag.FlagSet, error) {
+	var f promptFlags
+	fs := newPromptFlagSet(&f, out)
 	if err := fs.Parse(args); err != nil {
+		return f, nil, fs, err
+	}
+	if f.noSecrets && f.redact {
+		return f, nil, fs, errors.New("--no-secrets and --redact cannot be used together")
+	}
+	return f, fs.Args(), fs, nil
+}
+
+func cmdPrompt(args []string) {
+	f, posArgs, fs, err := parsePromptFlags(args, os.Stderr)
+	if err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			os.Exit(0)
+		}
+		fmt.Fprintf(os.Stderr, "gurt: %v\n", err)
 		os.Exit(2)
 	}
 
-	text, err := promptText(fs.Args(), os.Stdin)
+	text, err := promptText(posArgs, os.Stdin)
 	if err != nil {
 		fatalf("gurt", "%v", err)
 	}
@@ -59,15 +107,34 @@ func cmdPrompt(args []string) {
 		os.Exit(2)
 	}
 
-	cfg, cfgFile, err := loadConfig(*cfgPath)
+	if f.noSecrets {
+		findings, err := scanSecrets(text)
+		if err != nil {
+			fatalf("gurt", "%v", err)
+		}
+		if len(findings) > 0 {
+			fatalf("gurt", "secrets detected in prompt (%s); nothing sent", formatSecretFindings(findings))
+		}
+	} else if f.redact {
+		redacted, findings, err := redactSecrets(text)
+		if err != nil {
+			fatalf("gurt", "%v", err)
+		}
+		text = redacted
+		if f.verbose && len(findings) > 0 {
+			fmt.Fprintf(os.Stderr, "gurt: redacted secrets: %s\n", formatSecretFindings(findings))
+		}
+	}
+
+	cfg, cfgFile, err := loadConfig(f.config)
 	if err != nil {
 		fatalf("gurt", "%v", err)
 	}
-	provName, modelName, err := resolve(cfg, *providerFlag, *modelFlag)
+	provName, modelName, err := resolve(cfg, f.provider, f.model)
 	if err != nil {
 		fatalf("gurt", "%v", err)
 	}
-	if *verbose {
+	if f.verbose {
 		fmt.Fprintf(os.Stderr, "gurt: provider=%s model=%s config=%s\n", provName, modelName, cfgFile)
 	}
 	provider, err := buildProvider(provName, cfg)
@@ -76,30 +143,35 @@ func cmdPrompt(args []string) {
 	}
 
 	ctx := context.Background()
-	if *timeout > 0 {
+	if f.timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, *timeout)
+		ctx, cancel = context.WithTimeout(ctx, f.timeout)
 		defer cancel()
 	}
 	resp, err := provider.Complete(ctx, llm.Request{
 		Model:     modelName,
-		System:    *system,
-		MaxTokens: *maxTokens,
+		System:    f.system,
+		MaxTokens: f.maxTokens,
 		Messages:  []llm.Message{{Role: llm.RoleUser, Text: text}},
 	})
 	if err != nil {
 		fatalf("gurt", "%v", err)
 	}
-	out := strings.TrimRight(resp.Text, "\n")
+
+	raw := resp.Text
+	if !isStdoutTTY() {
+		raw = sanitizeOutput(raw)
+	}
+	out := strings.TrimRight(raw, "\n")
 	if out == "" && resp.StopReason == "max_tokens" {
-		fatalf("gurt", "empty reply from %s: the token limit (%d) ran out first, likely on reasoning; raise -max-tokens", modelName, *maxTokens)
+		fatalf("gurt", "empty reply from %s: the token limit (%d) ran out first, likely on reasoning; raise --max-tokens", modelName, f.maxTokens)
 	}
 	if out == "" {
 		fatalf("gurt", "empty reply from %s (stop reason: %s)", modelName, resp.StopReason)
 	}
-	emitAnswer(out, cfg.Default.Pager, *noPager)
+	emitAnswer(out, cfg.Default.Pager, f.noPager)
 	if resp.StopReason == "max_tokens" {
-		fatalf("gurt", "reply cut off at the token limit (%d); raise -max-tokens", *maxTokens)
+		fatalf("gurt", "reply cut off at the token limit (%d); raise --max-tokens", f.maxTokens)
 	}
 }
 

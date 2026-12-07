@@ -9,7 +9,33 @@ reply, any provider, one static binary for terminals and scripts
 
 ## Current State
 
-**M2.7 (2026-12-06, uncommitted)** — gurt becomes a plain LLM client:
+**v0.2.0 (2026-12-07, released)** — secrets scanning, pipe output
+sanitization, and GNU-style flags:
+
+- Flags (`cmd_prompt.go`): switched from stdlib `flag` to
+  `github.com/spf13/pflag` with GNU-style long flags (`--`) and groupable
+  short letters: `-s/--system`, `-p/--provider`, `-m/--model`,
+  `-c/--config`, `--max-tokens`, `-t/--timeout`, `--no-pager`,
+  `-v/--verbose`, `--no-secrets`, `--redact`. Interspersed flags disabled
+  so prompt words like `-r` are not parsed as flags. `--no-secrets` and
+  `--redact` are mutually exclusive (exit 2).
+- Secret scanning (`secrets.go`, `secrets_test.go`): gitleaks v8
+  (`detect.NewDetectorDefaultConfig()` / `DetectString`, built-in rules).
+  `--no-secrets` refuses to send and exits 1, printing rule IDs and
+  1-based line numbers to stderr (never the secret value). `--redact`
+  replaces each matched secret with `[REDACTED]` before sending and logs
+  redacted rule/line pairs to stderr when `-v` is set.
+- Pipe output sanitization (`sanitize.go`, `sanitize_test.go`): enabled
+  by default when stdout is not a terminal; normalizes CRLF to LF and
+  strips 7-bit/8-bit ANSI/terminal escape sequences (CSI, OSC, DCS, SOS,
+  PM, APC, nF), C0/C1 control characters (keeping `\t` and `\n`), and
+  invisible Unicode format characters (`unicode.Cf`: bidi overrides,
+  zero-width spaces/joiners, BOM, Unicode tags).
+- Docs & tests: `docs/PRD.md` updated; unit tests for flag parsing,
+  secret scanning/redaction, and output sanitization passing; GoReleaser
+  check and single-target snapshot build passing.
+
+**M2.7 (2026-12-06, released as v0.1.0)** — gurt becomes a plain LLM client:
 all providers, prompt as the only command, release binaries.
 
 - Redesign: `gurt [flags] [text...]` sends a prompt (args, then piped
@@ -33,7 +59,8 @@ all providers, prompt as the only command, release binaries.
   openai/gpt-oss-20b. OpenAI, Gemini and Groq auto-detect. `Defaults()`
   is the single source of default models.
 - Release: `.goreleaser.yaml` + `.github/workflows/release.yml` (on a
-  `v*` tag); version stamped into `main.version`. No tag pushed yet.
+  `v*` tag); version stamped into `main.version`. Tags must be created
+  with a message (`git tag -m ...`): the owner's git config signs tags.
 - Tests: OpenAI-compatible round trip against httptest, Gemini
   translation, prompt assembly, model resolution, old-config loading.
   Live-checked on gemini-4-hydrogen, groq openai/gpt-oss-20b and
@@ -144,12 +171,16 @@ Result: folder renamed. Git repo carried over (no commits to update).
 
 ## Next Steps
 
-1. Commit M2.7, push, tag `v0.1.0` (the release workflow builds the
-   binaries), then install with `mise use -g github:mturilin/gurt`.
-2. Wire the chezmoi commit-message hook to `gurt` (dotfiles issue
-   chezmoi-jsx).
-3. Later, only if wanted: streaming output, a chat mode (the provider
-   layer already does tool use).
+1. Later, only if wanted: streaming output, a chat mode (the provider
+   layer already does tool use), web search via providers' built-in
+   search (Gemini Google Search grounding, Anthropic web search) behind
+   a `--search` flag.
+
+Done since M2.7: v0.1.0 released 2026-12-07 (tag signed; release
+workflow built all four archives); installed on okarun with
+`mise use -g github:mturilin/gurt` (exempted from mise's 24h
+minimum_release_age in the user's mise config); the dotfiles
+commit-message hook calls it (dotfiles commit 0c51904, issue chezmoi-jsx).
 
 ## Resume Prompt
 

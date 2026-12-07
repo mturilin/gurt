@@ -4,10 +4,11 @@
 //      OpenAI and OpenAI-compatible APIs) from a shell or a script, with
 //      no language runtime to install or keep in step (the reason
 //      Node-based tools broke on each Node upgrade).
-// Design notes: Stdlib flag parsing and a flat switch; no CLI framework.
-//      Anything that is not a reserved word (version, config, prompt,
-//      help) is a prompt, flags included, so `gurt -s "..." text` works.
-//      With no arguments and piped stdin, stdin is the prompt.
+// Design notes: GNU-style flag parsing via pflag and a flat switch; no
+//      CLI framework. Anything that is not a reserved word (version,
+//      config, prompt, help) is a prompt, flags included, so
+//      `gurt -s "..." text` works. With no arguments and piped stdin,
+//      stdin is the prompt.
 // Gotchas: A prompt whose first word is a reserved word needs the
 //      explicit form: `gurt prompt version history of git`.
 
